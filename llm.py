@@ -1,59 +1,55 @@
 import torch
 
-# 1. Eğitim Verimiz
+# 1. Eğitim Verimiz ve Şifre Kitabımız
 text = "yapay zeka inşa ediyorum"
-
-# 2. Şifre Kitabımız (Sözlük)
 chars = sorted(list(set(text)))
 vocab_size = len(chars)
 stoi = { ch:i for i,ch in enumerate(chars) }
 itos = { i:ch for i,ch in enumerate(chars) }
 
-# ---------------------------------------------------------
-# YENİ ADIM: PyTorch ile 2 Boyutlu Boş Bir Matris (Tensör) Oluşturma
-# ---------------------------------------------------------
-
-# vocab_size x vocab_size (bizim metin için 17x17) boyutlarında, 
-# içi tamamen 0'larla dolu bir tablo oluşturuyoruz.
+# 2. Matrisi (Tensörü) Oluşturma ve Doldurma (Eğitim)
 N = torch.zeros((vocab_size, vocab_size), dtype=torch.int32)
-
-# 3. Eğitime Başlıyoruz (Matrisi Doldurma)
 for i in range(len(text) - 1):
-    su_anki_harf = text[i]
-    sonraki_harf = text[i+1]
+    N[stoi[text[i]], stoi[text[i+1]]] += 1
+
+# ---------------------------------------------------------
+# YENİ ADIM 1: Tüm Matrisi Tek Seferde Olasılığa Çevirme
+# ---------------------------------------------------------
+# P = N.float() satırını şu şekilde güncelle:
+P = (N + 1).float() # Her şeye 1 ekleyerek '0/0' riskini yok ediyoruz
+
+# Tüm matrisi (P), her bir satırın kendi toplamına bölüyoruz!
+# keepdim=True komutu, PyTorch'un satır satır bölme işlemini karıştırmadan yapmasını sağlar.
+P = P / P.sum(dim=1, keepdim=True) 
+
+# ---------------------------------------------------------
+# YENİ ADIM 2: PyTorch ile Metin Üretimi (Inference)
+# ---------------------------------------------------------
+# Karpathy'nin meşhur "manual_seed" taktiği: Zar atışlarının rastgele ama 
+# hepimizde aynı sonucu vermesi için zarların başlangıç noktasını sabitliyoruz.
+g = torch.Generator().manual_seed(2147483647) 
+
+baslangic_harfi = 'y'
+uretilen_metin = baslangic_harfi
+su_anki_idx = stoi[baslangic_harfi]
+
+# Modelden 15 karakterlik bir tahmin yapmasını istiyoruz
+for _ in range(15):
+    # Şu anki harfin olasılık satırını (rulet çarkını) al
+    p = P[su_anki_idx]
     
-    # Harfleri sayılara (koordinatlara/indekslere) çeviriyoruz
-    idx1 = stoi[su_anki_harf]
-    idx2 = stoi[sonraki_harf]
+    # Eğer çıkmaz sokağa girerse (bütün olasılıklar 0 ise) döngüyü kır
+    if p.sum() == 0:
+        break
+        
+    # torch.multinomial: PyTorch'un rulet çarkı! Olasılıklara göre rastgele bir indeks çeker.
+    siradaki_idx = torch.multinomial(p, num_samples=1, replacement=True, generator=g).item()
     
-    # Matristeki [satır, sütun] koordinatına gidip o hücredeki sayıyı 1 artırıyoruz!
-    N[idx1, idx2] += 1
+    # Seçilen sayıyı tekrar harfe çevir ve metne ekle
+    siradaki_harf = itos[siradaki_idx]
+    uretilen_metin += siradaki_harf
+    
+    # Bir sonraki adım için şu anki harfimizi güncelleyelim
+    su_anki_idx = siradaki_idx
 
-# Sonuçları Görelim
-print(f"Eğitim tamamlandı! Oluşan Tensörün Boyutu: {N.shape}")
-
-# Eski kodumuzda istatistik.get('a') diyorduk. 
-# Şimdi 'a' harfinin satır numarasını bulup, o satırı komple ekrana basacağız:
-a_koordinati = stoi['a']
-print(f"\n'a' harfinden sonra gelenlerin tensördeki (satırındaki) hali:")
-print(N[a_koordinati])
-
-# ... (Önceki kodlar aynı kalacak. N matrisini oluşturduğumuz yerin altına ekliyoruz) ...
-
-# 4. Sayıları (Frekansları) Olasılıklara (Yüzdelere) Çevirme
-# PyTorch'un tensörleri tam sayılarla (int) bölme işlemi yapamaz, çünkü sonuç ondalıklı çıkacaktır.
-# Bu yüzden önce matrisimizi ondalıklı sayılara (float) çeviriyoruz.
-P = N.float()
-
-# Şimdi 'a' harfinin satırını alalım
-p_a = P[stoi['a']]
-
-# 'a' satırındaki tüm sayıların toplamını bulalım
-toplam = p_a.sum()
-
-# Satırdaki her bir sayıyı toplama bölerek olasılıkları elde edelim!
-p_a_olasilik = p_a / toplam
-
-print(f"\n'a' satırındaki toplam geçiş sayısı: {toplam.item()}")
-print("Artık sayılar yerine Olasılıklar (% değerleri) var:")
-print(p_a_olasilik)
+print(f"\nModelin Ürettiği Metin: '{uretilen_metin}'")
