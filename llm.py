@@ -1,67 +1,59 @@
-import random
+import torch
 
 # 1. Eğitim Verimiz
 text = "yapay zeka inşa ediyorum"
 
-# 2. İstatistikleri tutacağımız boş bir sözlük (Yapay zekanın kütüphanesiz hafızası)
-istatistik = {}
+# 2. Şifre Kitabımız (Sözlük)
+chars = sorted(list(set(text)))
+vocab_size = len(chars)
+stoi = { ch:i for i,ch in enumerate(chars) }
+itos = { i:ch for i,ch in enumerate(chars) }
 
-# 3. Metnin içinde harf harf geziyoruz (Son harfe kadar)
+# ---------------------------------------------------------
+# YENİ ADIM: PyTorch ile 2 Boyutlu Boş Bir Matris (Tensör) Oluşturma
+# ---------------------------------------------------------
+
+# vocab_size x vocab_size (bizim metin için 17x17) boyutlarında, 
+# içi tamamen 0'larla dolu bir tablo oluşturuyoruz.
+N = torch.zeros((vocab_size, vocab_size), dtype=torch.int32)
+
+# 3. Eğitime Başlıyoruz (Matrisi Doldurma)
 for i in range(len(text) - 1):
     su_anki_harf = text[i]
     sonraki_harf = text[i+1]
     
-    # Eğer "şu anki harf" hafızamızda (sözlükte) yoksa, ona yeni bir kayıt açıyoruz
-    if su_anki_harf not in istatistik:
-        istatistik[su_anki_harf] = {}
-        
-    # Eğer "sonraki harf" bu kaydın içinde yoksa, sayacını 0'dan başlatıyoruz
-    if sonraki_harf not in istatistik[su_anki_harf]:
-        istatistik[su_anki_harf][sonraki_harf] = 0
-        
-    # Sayacı 1 artırıyoruz (Modelin öğrenme/eğitim aşaması tam olarak burası!)
-    istatistik[su_anki_harf][sonraki_harf] += 1
-
-# Sonuçları inceleyelim
-print("Eğitim tamamlandı. Modelin hafızasından bazı kesitler:\n")
-print("'a' harfinden sonra gelenler ve frekansları:", istatistik.get('a', 'Bulunamadı'))
-print("'y' harfinden sonra gelenler ve frekansları:", istatistik.get('y', 'Bulunamadı'))
-print("'e' harfinden sonra gelenler ve frekansları:", istatistik.get('e', 'Bulunamadı'))
-
-# ---------------------------------------------------------
-# YENİ ADIM: Modelin Konuşması (Inference / Generation)
-# ---------------------------------------------------------
-
-def metin_uret(baslangic_harfi, uretilecek_uzunluk):
-    uretilen_metin = baslangic_harfi
-    su_anki_harf = baslangic_harfi
+    # Harfleri sayılara (koordinatlara/indekslere) çeviriyoruz
+    idx1 = stoi[su_anki_harf]
+    idx2 = stoi[sonraki_harf]
     
-    for _ in range(uretilecek_uzunluk - 1):
-        # 1. Şu anki harf hafızamızda var mı bakıyoruz
-        if su_anki_harf in istatistik:
-            olasi_sonraki_harfler_sozlugu = istatistik[su_anki_harf]
-            
-            # 2. Olası harfleri ve onların frekanslarını (ağırlıklarını) ayırıyoruz
-            harfler = list(olasi_sonraki_harfler_sozlugu.keys())
-            agirliklar = list(olasi_sonraki_harfler_sozlugu.values())
-            
-            # 3. Zarları atıyoruz! (Frekansı yüksek olanın gelme ihtimali daha fazla)
-            # random.choices bize olasılıklara göre rastgele bir harf seçer.
-            secilen_harf = random.choices(harfler, weights=agirliklar)[0]
-            
-            # Seçilen harfi metnimize ekliyoruz
-            uretilen_metin += secilen_harf
-            
-            # Döngünün bir sonraki adımı için yeni harfimiz artık bu oluyor
-            su_anki_harf = secilen_harf 
-        else:
-            # Eğer modelin hiç bilmediği bir harfe denk gelirsek (çıkmaz sokak) üretimi durdur
-            break
-            
-    return uretilen_metin
+    # Matristeki [satır, sütun] koordinatına gidip o hücredeki sayıyı 1 artırıyoruz!
+    N[idx1, idx2] += 1
 
-# Akai-LLM v0.1'i Test Edelim!
-print("\n--- ÜRETİLEN METİNLER ---")
-print("Test 1 ('y' ile başlayan):", metin_uret("y", 15))
-print("Test 2 ('z' ile başlayan):", metin_uret("z", 10))
-print("Test 3 ('i' ile başlayan):", metin_uret("i", 12))
+# Sonuçları Görelim
+print(f"Eğitim tamamlandı! Oluşan Tensörün Boyutu: {N.shape}")
+
+# Eski kodumuzda istatistik.get('a') diyorduk. 
+# Şimdi 'a' harfinin satır numarasını bulup, o satırı komple ekrana basacağız:
+a_koordinati = stoi['a']
+print(f"\n'a' harfinden sonra gelenlerin tensördeki (satırındaki) hali:")
+print(N[a_koordinati])
+
+# ... (Önceki kodlar aynı kalacak. N matrisini oluşturduğumuz yerin altına ekliyoruz) ...
+
+# 4. Sayıları (Frekansları) Olasılıklara (Yüzdelere) Çevirme
+# PyTorch'un tensörleri tam sayılarla (int) bölme işlemi yapamaz, çünkü sonuç ondalıklı çıkacaktır.
+# Bu yüzden önce matrisimizi ondalıklı sayılara (float) çeviriyoruz.
+P = N.float()
+
+# Şimdi 'a' harfinin satırını alalım
+p_a = P[stoi['a']]
+
+# 'a' satırındaki tüm sayıların toplamını bulalım
+toplam = p_a.sum()
+
+# Satırdaki her bir sayıyı toplama bölerek olasılıkları elde edelim!
+p_a_olasilik = p_a / toplam
+
+print(f"\n'a' satırındaki toplam geçiş sayısı: {toplam.item()}")
+print("Artık sayılar yerine Olasılıklar (% değerleri) var:")
+print(p_a_olasilik)
