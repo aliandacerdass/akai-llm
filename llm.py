@@ -58,3 +58,39 @@ for k in range(500):
 
 print(f"\nEğitim bitti! Son Kayıp (Loss): {loss.item():.4f}")
 
+# (Yukarıdaki eğitim döngüsü ve print komutları aynı kalıyor)
+
+# ---------------------------------------------------------
+# YENİ ADIM: METİN ÜRETİMİ (INFERENCE / ÜRETİM)
+# ---------------------------------------------------------
+print("\n--- Model Konuşuyor ---")
+
+# Rastgeleliği kontrol etmek için jeneratör (Sonuçlarımız aynı çıksın diye)
+g = torch.Generator().manual_seed(2147483647) 
+
+# Üretime 'y' harfi ile başlayalım
+baslangic_harfi = 'y'
+uretilen_metin = baslangic_harfi
+su_anki_idx = stoi[baslangic_harfi]
+
+# Modelden ardışık olarak 20 karakter üretmesini isteyelim
+for _ in range(20):
+    # 1. Şu anki harfi One-Hot formatına çevir (Sınava giriş formatı)
+    # Elimizde sadece 1 harf olduğu için önce listeye alıp sonra tensöre çeviriyoruz.
+    x_girdi = torch.tensor([su_anki_idx])
+    xenc = F.one_hot(x_girdi, num_classes=vocab_size).float()
+    
+    # 2. İLERİ BESLEME (Forward Pass) 
+    # Eğittiğimiz akıllı beyinle (W) tahmin yapıyoruz!
+    logits = xenc @ W
+    counts = logits.exp()
+    p = counts / counts.sum(1, keepdims=True)
+    
+    # 3. Zarı At: Olasılıklara göre (p) sıradaki harfi seç
+    siradaki_idx = torch.multinomial(p, num_samples=1, replacement=True, generator=g).item()
+    
+    # 4. Seçilen harfi metne ekle ve bir sonraki tur için hazırla
+    uretilen_metin += itos[siradaki_idx]
+    su_anki_idx = siradaki_idx
+
+print(f"Üretilen Cümle: '{uretilen_metin}'\n")
