@@ -1,55 +1,60 @@
 import torch
+import torch.nn.functional as F
 
-# 1. Eğitim Verimiz ve Şifre Kitabımız
+# 1. Veri ve Şifre Kitabı
 text = "yapay zeka inşa ediyorum"
 chars = sorted(list(set(text)))
 vocab_size = len(chars)
 stoi = { ch:i for i,ch in enumerate(chars) }
 itos = { i:ch for i,ch in enumerate(chars) }
 
-# 2. Matrisi (Tensörü) Oluşturma ve Doldurma (Eğitim)
-N = torch.zeros((vocab_size, vocab_size), dtype=torch.int32)
+xs, ys = [], []
 for i in range(len(text) - 1):
-    N[stoi[text[i]], stoi[text[i+1]]] += 1
+    xs.append(stoi[text[i]])
+    ys.append(stoi[text[i+1]])
+
+xs = torch.tensor(xs)
+ys = torch.tensor(ys)
+num = xs.nelement()
+
+# Akai-LLM'in beyni (Ağırlıklar)
+W = torch.randn((vocab_size, vocab_size), requires_grad=True)
 
 # ---------------------------------------------------------
-# YENİ ADIM 1: Tüm Matrisi Tek Seferde Olasılığa Çevirme
+# YENİ ADIM: EĞİTİM DÖNGÜSÜ (Gradient Descent)
 # ---------------------------------------------------------
-# P = N.float() satırını şu şekilde güncelle:
-P = (N + 1).float() # Her şeye 1 ekleyerek '0/0' riskini yok ediyoruz
+print("Eğitim Başlıyor...\n")
 
-# Tüm matrisi (P), her bir satırın kendi toplamına bölüyoruz!
-# keepdim=True komutu, PyTorch'un satır satır bölme işlemini karıştırmadan yapmasını sağlar.
-P = P / P.sum(dim=1, keepdim=True) 
+# Modelin üzerinden 500 defa geçeceğiz (500 Epoch)
+for k in range(500):
 
-# ---------------------------------------------------------
-# YENİ ADIM 2: PyTorch ile Metin Üretimi (Inference)
-# ---------------------------------------------------------
-# Karpathy'nin meşhur "manual_seed" taktiği: Zar atışlarının rastgele ama 
-# hepimizde aynı sonucu vermesi için zarların başlangıç noktasını sabitliyoruz.
-g = torch.Generator().manual_seed(2147483647) 
+    # --- 1. İLERİ BESLEME (FORWARD PASS) ---
+    xenc = F.one_hot(xs, num_classes=vocab_size).float()
+    logits = xenc @ W 
+    counts = logits.exp()
+    probs = counts / counts.sum(1, keepdims=True)
 
-baslangic_harfi = 'y'
-uretilen_metin = baslangic_harfi
-su_anki_idx = stoi[baslangic_harfi]
+    # --- 2. KAYIP HESAPLAMA (LOSS) ---
+    # PyTorch Sihri: probs[torch.arange(num), ys] 
+    # Bu kod her bir satırdan SADECE cevap anahtarındaki (ys) harfin olasılığını cımbızla çeker.
+    loss = -probs[torch.arange(num), ys].log().mean()
 
-# Modelden 15 karakterlik bir tahmin yapmasını istiyoruz
-for _ in range(15):
-    # Şu anki harfin olasılık satırını (rulet çarkını) al
-    p = P[su_anki_idx]
+    # --- 3. GERİ YAYILIM (BACKWARD PASS) ---
+    # W.grad = None: Önceki adımdan kalan eski hata paylarını temizler.
+    W.grad = None 
     
-    # Eğer çıkmaz sokağa girerse (bütün olasılıklar 0 ise) döngüyü kır
-    if p.sum() == 0:
-        break
-        
-    # torch.multinomial: PyTorch'un rulet çarkı! Olasılıklara göre rastgele bir indeks çeker.
-    siradaki_idx = torch.multinomial(p, num_samples=1, replacement=True, generator=g).item()
-    
-    # Seçilen sayıyı tekrar harfe çevir ve metne ekle
-    siradaki_harf = itos[siradaki_idx]
-    uretilen_metin += siradaki_harf
-    
-    # Bir sonraki adım için şu anki harfimizi güncelleyelim
-    su_anki_idx = siradaki_idx
+    # loss.backward(): PyTorch'un en büyük icadı! Zamanda geriye gidip W matrisindeki 
+    # her bir hücrenin bu hataya ne kadar sebep olduğunu hesaplar (Türev alır).
+    loss.backward()
 
-print(f"\nModelin Ürettiği Metin: '{uretilen_metin}'")
+    # --- 4. AĞIRLIKLARI GÜNCELLEME (LEARNING / UPDATE) ---
+    # Hatayı azaltmak için ağırlıkları hatanın (gradient) tersi yönünde (-) güncelliyoruz.
+    # 50.0 bizim "Öğrenme Hızımız" (Learning Rate).
+    W.data += -10.0 * W.grad
+
+    # Her 10 adımda bir gidişatı ekrana yazdır
+    if k % 10 == 0:
+        print(f"Adım {k} | Kayıp (Loss): {loss.item():.4f}")
+
+print(f"\nEğitim bitti! Son Kayıp (Loss): {loss.item():.4f}")
+
