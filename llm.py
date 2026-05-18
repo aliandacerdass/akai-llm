@@ -8,89 +8,95 @@ vocab_size = len(chars)
 stoi = { ch:i for i,ch in enumerate(chars) }
 itos = { i:ch for i,ch in enumerate(chars) }
 
+# ---------------------------------------------------------
+# DEĞİŞİKLİK 1: Veriyi 3 Harflik Pencerelere Bölmek
+# ---------------------------------------------------------
+block_size = 3 
 xs, ys = [], []
-for i in range(len(text) - 1):
-    xs.append(stoi[text[i]])
-    ys.append(stoi[text[i+1]])
+
+for i in range(len(text) - block_size):
+    # i'den başla, 3 harf al. (Artık tek bir sayı değil, 3 sayılık bir liste alıyoruz)
+    x_seq = [stoi[ch] for ch in text[i : i + block_size]]
+    # 4. harfi cevap olarak al
+    y_target = stoi[text[i + block_size]]
+    
+    xs.append(x_seq)
+    ys.append(y_target)
 
 xs = torch.tensor(xs)
 ys = torch.tensor(ys)
-num = xs.nelement()
-
-# Akai-LLM'in beyni (Ağırlıklar)
-W = torch.randn((vocab_size, vocab_size), requires_grad=True)
+num_samples = xs.shape[0] # Elimizde kaç tane 3'lü paket var (21 tane)
 
 # ---------------------------------------------------------
-# YENİ ADIM: EĞİTİM DÖNGÜSÜ (Gradient Descent)
+# DEĞİŞİKLİK 2: Beyni (W) Büyütmek
 # ---------------------------------------------------------
+# Eskiden 1 harf (16 şalter) giriyordu. Şimdi 3 harf giriyor.
+# Yani 3 * 16 = 48 tane giriş şalterimiz (kablosu) olmak zorunda!
+girdi_boyutu = block_size * vocab_size 
+
+# Yeni beynimiz 48 satır, 16 sütundan oluşuyor
+W = torch.randn((girdi_boyutu, vocab_size), requires_grad=True)
+
+print(f"Bağlam Penceresi: {block_size} harf | Toplam Soru: {num_samples}")
 print("Eğitim Başlıyor...\n")
 
-# Modelin üzerinden 500 defa geçeceğiz (500 Epoch)
 for k in range(500):
-
-    # --- 1. İLERİ BESLEME (FORWARD PASS) ---
+    
+    # --- 1. İLERİ BESLEME ---
     xenc = F.one_hot(xs, num_classes=vocab_size).float()
-    logits = xenc @ W 
+    
+    # YENİ SİHİR: Tensor Ezme (Flattening)
+    # xenc şu an 3 boyutlu bir küp gibi [21, 3, 16]. Bizim bunu W ile çarpabilmemiz
+    # için dümdüz 2 boyutlu bir matrise [21, 48] çevirmemiz lazım.
+    xenc_duz = xenc.view(-1, girdi_boyutu)
+    
+    logits = xenc_duz @ W 
     counts = logits.exp()
     probs = counts / counts.sum(1, keepdims=True)
 
-    # --- 2. KAYIP HESAPLAMA (LOSS) ---
-    # PyTorch Sihri: probs[torch.arange(num), ys] 
-    # Bu kod her bir satırdan SADECE cevap anahtarındaki (ys) harfin olasılığını cımbızla çeker.
-    loss = -probs[torch.arange(num), ys].log().mean()
-
-    # --- 3. GERİ YAYILIM (BACKWARD PASS) ---
-    # W.grad = None: Önceki adımdan kalan eski hata paylarını temizler.
-    W.grad = None 
+    # --- 2. KAYIP VE GERİ YAYILIM ---
+    loss = -probs[torch.arange(num_samples), ys].log().mean()
     
-    # loss.backward(): PyTorch'un en büyük icadı! Zamanda geriye gidip W matrisindeki 
-    # her bir hücrenin bu hataya ne kadar sebep olduğunu hesaplar (Türev alır).
+    W.grad = None 
     loss.backward()
-
-    # --- 4. AĞIRLIKLARI GÜNCELLEME (LEARNING / UPDATE) ---
-    # Hatayı azaltmak için ağırlıkları hatanın (gradient) tersi yönünde (-) güncelliyoruz.
-    # 50.0 bizim "Öğrenme Hızımız" (Learning Rate).
     W.data += -10.0 * W.grad
 
-    # Her 10 adımda bir gidişatı ekrana yazdır
-    if k % 10 == 0:
+    if k % 50 == 0:
         print(f"Adım {k} | Kayıp (Loss): {loss.item():.4f}")
 
 print(f"\nEğitim bitti! Son Kayıp (Loss): {loss.item():.4f}")
 
-# (Yukarıdaki eğitim döngüsü ve print komutları aynı kalıyor)
-
 # ---------------------------------------------------------
-# YENİ ADIM: METİN ÜRETİMİ (INFERENCE / ÜRETİM)
+# DEĞİŞİKLİK 3: Kayan Pencere ile Metin Üretimi
 # ---------------------------------------------------------
 print("\n--- Model Konuşuyor ---")
-
-# Rastgeleliği kontrol etmek için jeneratör (Sonuçlarımız aynı çıksın diye)
 g = torch.Generator().manual_seed(2147483647) 
 
-# Üretime 'y' harfi ile başlayalım
-baslangic_harfi = 'y'
-uretilen_metin = baslangic_harfi
-su_anki_idx = stoi[baslangic_harfi]
+# Artık modele 1 harf fısıldamak yetmez, pencere boyutu kadar (3 harf) fısıldamalıyız
+baslangic_metni = "yap"
+uretilen_metin = baslangic_metni
 
-# Modelden ardışık olarak 20 karakter üretmesini isteyelim
+# "yap" kelimesini sayılara çeviriyoruz (Örn: [12, 1, 9])
+su_anki_pencere = [stoi[ch] for ch in baslangic_metni]
+
 for _ in range(20):
-    # 1. Şu anki harfi One-Hot formatına çevir (Sınava giriş formatı)
-    # Elimizde sadece 1 harf olduğu için önce listeye alıp sonra tensöre çeviriyoruz.
-    x_girdi = torch.tensor([su_anki_idx])
+    # 1. Elimizdeki 3 sayıyı Tensöre ve One-Hot'a çevir
+    x_girdi = torch.tensor([su_anki_pencere]) 
     xenc = F.one_hot(x_girdi, num_classes=vocab_size).float()
     
-    # 2. İLERİ BESLEME (Forward Pass) 
-    # Eğittiğimiz akıllı beyinle (W) tahmin yapıyoruz!
-    logits = xenc @ W
+    # 3 boyutlu veriyi tekrar ezip düzleştiriyoruz
+    xenc_duz = xenc.view(-1, girdi_boyutu) 
+    
+    # 2. Beyinden (W) tahmin al
+    logits = xenc_duz @ W
     counts = logits.exp()
     p = counts / counts.sum(1, keepdims=True)
     
-    # 3. Zarı At: Olasılıklara göre (p) sıradaki harfi seç
+    # 3. Zarı At ve harfi metne ekle
     siradaki_idx = torch.multinomial(p, num_samples=1, replacement=True, generator=g).item()
-    
-    # 4. Seçilen harfi metne ekle ve bir sonraki tur için hazırla
     uretilen_metin += itos[siradaki_idx]
-    su_anki_idx = siradaki_idx
+    
+    # PENCEREYİ KAYDIR: Listenin en başındaki ilk harfi sil, yeni bulduğun harfi sona ekle!
+    su_anki_pencere = su_anki_pencere[1:] + [siradaki_idx]
 
 print(f"Üretilen Cümle: '{uretilen_metin}'\n")
